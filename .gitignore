@@ -1,0 +1,22 @@
+# credentials -- never commit
+.env
+*.key
+
+# data and results are not distributed with the code
+data/
+runs/
+ds/
+*.json
+*.npy
+*.npz
+*.csv
+*.265
+*.yuv
+*.png
+*.jpg
+*.tif
+
+# python
+__pycache__/
+*.pyc
+.venv/
