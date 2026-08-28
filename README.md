@@ -64,28 +64,6 @@ python 05_diagnostics/misc/eval_dataset.py \
     --gt <ground_truth.csv> --vlm vlm.json
 ```
 
-## Two pieces that matter most
-
-**Reference-distance normalisation** (`05_diagnostics/fusion_variants/poc_norm.py`).
-A signalled motion vector is a displacement towards its reference picture, so
-its magnitude scales with reference distance. Dividing by the picture-order-count
-distance, which the decoder knows while parsing, makes the statistic usable on
-an unmodified stream — no change to the encoder is required.
-
-**Coverage gate** (`05_diagnostics/weights_and_rules/selfweight.py`).
-The codec branch is worth adding only where its statistic has an opinion on
-most frames. The fraction of frames with a non-zero speed percentile is
-computable from the bitstream before any label is seen, and separates the
-regime in which fusion helps from the one in which it does not.
-
-## ShanghaiTech split
-
-Some distributions ship ShanghaiTech in the 199-video weakly-supervised
-reorganisation rather than the 107-video one-class test split that published
-numbers use. `01_extract/build_shtech_official.py` reconstructs the one-class
-split by gathering the videos that contain an anomaly, wherever they sit, and
-prints the frame and anomaly counts so they can be checked against the
-published ones.
 
 ## License
 
