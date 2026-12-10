@@ -1,0 +1,9 @@
+Thu 10 Dec 2026 11:33:23 AM UTC
+6f1b1fe50dcf18a896a37605ddbb0c70ad08018d97b41723efe1a566e5d821a6  gemma_eval.py
+rule: g=max(1-|2p-1|, rhoT(1-p)), rhoT=2kappa-1 if kappa>=0.62 else 0; Gemma ShT/UB/Avenue not yet scored
+    image: 12800/40791  4.8 calls/s
+
+Thu 10 Dec 2026 12:00:46 PM UTC
+ce89669d1ef71c12ac3032077e8b067bb8b34f062c109292174588882110415d  gemma_eval.py
+added CoDEF-C: g=max(1-|2p-1|, (2kappa-1)c_s(1-p)); Gemma ShT/UB/Avenue still not scored
+    image: 19200/40791  4.5 calls/s

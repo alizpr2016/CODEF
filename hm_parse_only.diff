@@ -1,0 +1,337 @@
+diff -ruN -x build -x bin -x '*.csv' -x '*.o' codes/HM/source/Lib/TLibDecoder/CUExtractor.h hm_parse/source/Lib/TLibDecoder/CUExtractor.h
+--- codes/HM/source/Lib/TLibDecoder/CUExtractor.h	2026-06-27 16:18:55.264182883 +0430
++++ hm_parse/source/Lib/TLibDecoder/CUExtractor.h	2026-12-10 10:52:20.208234479 +0330
+@@ -1,7 +1,17 @@
+ /* =============================================================================
+- * CUExtractor.h  —  HM Decoder-Side CU Info Extractor
+- * Extracts per-CU: POC, position, size, pred mode, MV, residual, CBF
+- * Output: cu_decode_info.csv  (created next to the decoder binary)
++ * CUExtractor.h  —  HM Decoder-Side CU Info Extractor (+ in-decoder frame stats)
++ *
++ * Per leaf CU it can (a) write the original cu_decode_info.csv row and/or
++ * (b) accumulate the paper's per-frame statistics directly, replacing
++ * clip_grids3.py + frame_stats():
++ *   8x8 grid; per cell the max over covering CUs of
++ *     reference-distance-normalised MV speed  |mv|/4/|POC-POCref|  (inter, incl. skip)
++ *     raw MV magnitude                         |mv|/4
++ *     coefficient density                       sumAbsCoeffY/(w*w)
++ *   values rounded to float16 exactly as the .npz stored them;
++ *   s95 = 95th percentile (numpy linear), r = mean cell density,
++ *   intra_pic = intra cell share > 0.95.
++ * Environment: HM_STATS=1 writes frame_stats.csv; HM_NO_CSV=1 skips the CU csv.
+  * ============================================================================= */
+ #pragma once
+ #ifndef __CU_EXTRACTOR_H__
+@@ -9,50 +19,64 @@
+ 
+ #include "TLibCommon/TComDataCU.h"
+ #include "TLibCommon/TComSlice.h"
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
+ #include <fstream>
++#include <map>
+ #include <mutex>
+ #include <string>
++#include <vector>
++
++static inline float cuxHalfRound(float f)
++{
++  /* round a float32 to the nearest float16 value (ties to even), back to float32 */
++  uint32_t x; std::memcpy(&x, &f, 4);
++  uint32_t sign = x & 0x80000000u; uint32_t ax = x & 0x7fffffffu;
++  uint16_t h;
++  if (ax >= 0x47800000u) h = (ax > 0x7f800000u) ? 0x7e00 : 0x7c00;           /* overflow/inf/nan */
++  else if (ax < 0x38800000u) {                                                 /* subnormal half */
++    float a; std::memcpy(&a, &ax, 4);
++    h = (uint16_t)std::nearbyint(a * 16777216.0f);                             /* 2^24 */
++  } else {
++    uint32_t mant = ax & 0x7fffff; int32_t e = (int32_t)(ax >> 23) - 127 + 15;
++    uint32_t hm = mant >> 13, rem = mant & 0x1fff;
++    uint32_t v = ((uint32_t)e << 10) | hm;
++    if (rem > 0x1000 || (rem == 0x1000 && (hm & 1))) v++;
++    h = (uint16_t)v;
++  }
++  /* back to float */
++  uint32_t he = (h >> 10) & 0x1f, hmn = h & 0x3ff; float out;
++  if (he == 0) out = hmn / 16777216.0f;
++  else if (he == 31) out = hmn ? NAN : INFINITY;
++  else { uint32_t y = ((he - 15 + 127) << 23) | (hmn << 13); std::memcpy(&out, &y, 4); }
++  return sign ? -out : out;
++}
+ 
+ class CUExtractor
+ {
+ public:
+-  static CUExtractor& instance()
+-  {
+-    static CUExtractor inst;
+-    return inst;
+-  }
++  static CUExtractor& instance() { static CUExtractor inst; return inst; }
+ 
+   void open(const std::string& path = "cu_decode_info.csv")
+   {
+     std::lock_guard<std::mutex> lk(m_mtx);
+-    if (m_file.is_open()) return;
++    m_stats = getenv("HM_STATS") != NULL;
++    if (getenv("HM_NO_CSV") != NULL || m_file.is_open()) return;
+     m_file.open(path, std::ios::out | std::ios::trunc);
+     if (!m_file.is_open()) return;
+-    m_file << "POC,"
+-              "CTUAddr,"
+-              "AbsPartIdx,"
+-              "Depth,"
+-              "CUSize,"
+-              "PosX,"
+-              "PosY,"
+-              "PredMode,"
+-              "PartMode,"
+-              "MVL0x,MVL0y,"
+-              "MVL1x,MVL1y,"
+-              "RefIdxL0,"
+-              "RefIdxL1,"
+-              "CBF_Y,"
+-              "SumAbsCoeffY\n";
++    m_file << "POC,CTUAddr,AbsPartIdx,Depth,CUSize,PosX,PosY,PredMode,PartMode,"
++              "MVL0x,MVL0y,MVL1x,MVL1y,RefIdxL0,RefIdxL1,CBF_Y,SumAbsCoeffY\n";
+   }
+ 
+-  /* Called once per leaf CU after reconstruction (absPartIdx == 0 for sub-CU) */
+   void extractCU(TComDataCU* cu, UInt absPartIdx)
+   {
+-    if (!cu || !m_file.is_open()) return;
++    if (!cu || (!m_file.is_open() && !m_stats)) return;
+     TComSlice* slice = cu->getSlice();
+     if (!slice) return;
+ 
+-    /* ── Basic CU info ──────────────────────────────────────────────── */
+     Int  poc     = slice->getPOC();
+     UInt ctuAddr = cu->getCtuRsAddr();
+     UInt depth   = cu->getDepth(absPartIdx);
+@@ -60,85 +84,140 @@
+     UInt posX    = cu->getCUPelX() + g_auiRasterToPelX[g_auiZscanToRaster[absPartIdx]];
+     UInt posY    = cu->getCUPelY() + g_auiRasterToPelY[g_auiZscanToRaster[absPartIdx]];
+ 
+-    /* ── Prediction type ────────────────────────────────────────────── */
+     PredMode predMode = cu->getPredictionMode(absPartIdx);
+     PartSize partMode = cu->getPartitionSize(absPartIdx);
+     Bool     isSkip   = cu->isSkipped(absPartIdx);
++    const char* predStr = isSkip ? "SKIP" : predMode == MODE_INTRA ? "INTRA" : "INTER";
+ 
+-    const char* predStr = isSkip           ? "SKIP"
+-                        : predMode == MODE_INTRA ? "INTRA" : "INTER";
+-
+-    /* ── Motion Vectors ─────────────────────────────────────────────── */
+     Int mvL0x = 0, mvL0y = 0, mvL1x = 0, mvL1y = 0;
+     Int refL0 = -1, refL1 = -1;
+-
+     if (predMode == MODE_INTER)
+     {
+       TComCUMvField* f0 = cu->getCUMvField(REF_PIC_LIST_0);
+       TComCUMvField* f1 = cu->getCUMvField(REF_PIC_LIST_1);
+-      if (f0)
+-      {
+-        TComMv mv = f0->getMv(absPartIdx);
+-        mvL0x = mv.getHor();  mvL0y = mv.getVer();
+-        refL0 = f0->getRefIdx(absPartIdx);
+-      }
+-      if (slice->isInterB() && f1)
+-      {
+-        TComMv mv = f1->getMv(absPartIdx);
+-        mvL1x = mv.getHor();  mvL1y = mv.getVer();
+-        refL1 = f1->getRefIdx(absPartIdx);
+-      }
++      if (f0) { TComMv mv = f0->getMv(absPartIdx); mvL0x = mv.getHor(); mvL0y = mv.getVer(); refL0 = f0->getRefIdx(absPartIdx); }
++      if (slice->isInterB() && f1) { TComMv mv = f1->getMv(absPartIdx); mvL1x = mv.getHor(); mvL1y = mv.getVer(); refL1 = f1->getRefIdx(absPartIdx); }
+     }
+ 
+-    /* ── Luma residual coefficients ─────────────────────────────────── */
+-    UInt cbfY        = cu->getCbf(absPartIdx, COMPONENT_Y, 0);
++    UInt cbfY = cu->getCbf(absPartIdx, COMPONENT_Y, 0);
+     Int  sumAbsCoeff = 0;
+     if (cbfY)
+     {
+       TCoeff* coeffY = cu->getCoeff(COMPONENT_Y);
+-      if (coeffY)
++      if (coeffY) { UInt n = size * size; for (UInt i = 0; i < n; i++) { Int v = (Int)coeffY[i]; sumAbsCoeff += (v < 0 ? -v : v); } }
++    }
++
++    std::lock_guard<std::mutex> lk(m_mtx);
++    if (m_stats)
++    {
++      if (poc != m_curPoc) { flushPicture(); startPicture(slice, poc); }
++      Bool intra = (predMode == MODE_INTRA) && !isSkip;
++      float un = 0.f, rw = 0.f;
++      if (!intra)
+       {
+-        UInt nCoeff = size * size;
+-        for (UInt i = 0; i < nCoeff; i++)
++        const Int mx[2] = {mvL0x, mvL1x}, my[2] = {mvL0y, mvL1y}, ri[2] = {refL0, refL1};
++        for (Int l = 0; l < 2; l++)
+         {
+-          Int v = static_cast<Int>(coeffY[i]);
+-          sumAbsCoeff += (v < 0 ? -v : v);
++          RefPicList L = l ? REF_PIC_LIST_1 : REF_PIC_LIST_0;
++          if (ri[l] < 0 || ri[l] >= slice->getNumRefIdx(L)) continue;
++          float mag = (float)(std::sqrt((double)mx[l] * mx[l] + (double)my[l] * my[l]) / 4.0);
++          Int dt = std::max(std::abs(poc - slice->getRefPOC(L, ri[l])), 1);
++          un = std::max(un, mag / (float)dt);
++          rw = std::max(rw, mag);
+         }
+       }
++      float dens = (float)sumAbsCoeff / (float)(size * size);
++      Int x0 = posX / 8, y0 = posY / 8;
++      Int x1 = std::min((Int)((posX + size - 1) / 8 + 1), m_gw), y1 = std::min((Int)((posY + size - 1) / 8 + 1), m_gh);
++      for (Int y = y0; y < y1; y++)
++        for (Int x = x0; x < x1; x++)
++        {
++          size_t k = (size_t)y * m_gw + x;
++          m_re[k] = std::max(m_re[k], dens);
++          if (intra) { m_in[k] = 1; continue; }
++          m_mvn[k] = std::max(m_mvn[k], un);
++          m_mvr[k] = std::max(m_mvr[k], rw);
++        }
++    }
++    if (m_file.is_open())
++    {
++      m_file << poc << "," << ctuAddr << "," << absPartIdx << "," << depth << "," << size << ","
++             << posX << "," << posY << "," << predStr << "," << (Int)partMode << ","
++             << mvL0x << "," << mvL0y << "," << mvL1x << "," << mvL1y << ","
++             << refL0 << "," << refL1 << "," << cbfY << "," << sumAbsCoeff << "\n";
+     }
+-
+-    /* ── Write CSV row ──────────────────────────────────────────────── */
+-    std::lock_guard<std::mutex> lk(m_mtx);
+-    m_file << poc      << ","
+-           << ctuAddr  << ","
+-           << absPartIdx << ","
+-           << depth    << ","
+-           << size     << ","
+-           << posX     << ","
+-           << posY     << ","
+-           << predStr  << ","
+-           << static_cast<Int>(partMode) << ","
+-           << mvL0x << "," << mvL0y << ","
+-           << mvL1x << "," << mvL1y << ","
+-           << refL0    << ","
+-           << refL1    << ","
+-           << cbfY     << ","
+-           << sumAbsCoeff
+-           << "\n";
+   }
+ 
+   void close()
+   {
+     std::lock_guard<std::mutex> lk(m_mtx);
+     if (m_file.is_open()) m_file.close();
++    if (m_stats)
++    {
++      flushPicture();
++      std::ofstream o("frame_stats.csv", std::ios::out | std::ios::trunc);
++      o << "POC,s95,s95_raw,r,intra_pic,stype,sqp\n";
++      o.precision(9);
++      for (std::map<Int, Row>::const_iterator it = m_rows.begin(); it != m_rows.end(); ++it)
++        o << it->first << "," << it->second.s95 << "," << it->second.s95r << "," << it->second.r << ","
++          << it->second.intra << "," << it->second.stype << "," << it->second.qp << "\n";
++      m_rows.clear(); m_stats = false;
++    }
+   }
+ 
+   ~CUExtractor() { close(); }
+ 
+ private:
+-  CUExtractor() {}
++  struct Row { double s95, s95r, r; Int intra, stype, qp; };
++  CUExtractor() : m_stats(false), m_curPoc(INT32_MIN), m_gw(0), m_gh(0), m_stype(0), m_qp(0) {}
++
++  void startPicture(TComSlice* s, Int poc)
++  {
++    m_curPoc = poc;
++    m_gw = (s->getSPS()->getPicWidthInLumaSamples() + 7) / 8;
++    m_gh = (s->getSPS()->getPicHeightInLumaSamples() + 7) / 8;
++    size_t n = (size_t)m_gw * m_gh;
++    m_mvn.assign(n, 0.f); m_mvr.assign(n, 0.f); m_re.assign(n, 0.f); m_in.assign(n, 0);
++    m_stype = s->isIntra() ? 0 : (s->isInterP() ? 1 : 2);
++    m_qp = s->getSliceQp();
++  }
++
++  static double pct95(std::vector<float>& v)
++  {
++    /* numpy.percentile(..., 95), linear interpolation */
++    size_t n = v.size(); double pos = 0.95 * (double)(n - 1);
++    size_t lo = (size_t)std::floor(pos); double fr = pos - (double)lo;
++    std::nth_element(v.begin(), v.begin() + lo, v.end());
++    double a = v[lo];
++    if (fr == 0.0 || lo + 1 >= n) return a;
++    double b = *std::min_element(v.begin() + lo + 1, v.end());
++    return a + (b - a) * fr;
++  }
++
++  void flushPicture()
++  {
++    if (m_curPoc == INT32_MIN) return;
++    size_t n = m_mvn.size();
++    double rsum = 0; size_t nin = 0;
++    for (size_t k = 0; k < n; k++)
++    {
++      m_mvn[k] = cuxHalfRound(m_mvn[k]); m_mvr[k] = cuxHalfRound(m_mvr[k]);
++      rsum += cuxHalfRound(m_re[k]); nin += m_in[k];
++    }
++    Row r;
++    r.s95 = pct95(m_mvn); r.s95r = pct95(m_mvr); r.r = rsum / (double)n;
++    r.intra = ((double)nin / (double)n) > 0.95 ? 1 : 0; r.stype = m_stype; r.qp = m_qp;
++    m_rows[m_curPoc] = r;
++    m_curPoc = INT32_MIN;
++  }
++
+   std::ofstream m_file;
+   std::mutex    m_mtx;
++  Bool m_stats;
++  Int  m_curPoc, m_gw, m_gh, m_stype, m_qp;
++  std::vector<float> m_mvn, m_mvr, m_re;
++  std::vector<unsigned char> m_in;
++  std::map<Int, Row> m_rows;
+ };
+ 
+ #define CU_EXTRACT(cu, idx)   CUExtractor::instance().extractCU((cu), (idx))
+diff -ruN -x build -x bin -x '*.csv' -x '*.o' codes/HM/source/Lib/TLibDecoder/TDecCu.cpp hm_parse/source/Lib/TLibDecoder/TDecCu.cpp
+--- codes/HM/source/Lib/TLibDecoder/TDecCu.cpp	2026-06-27 16:18:55.264182883 +0430
++++ hm_parse/source/Lib/TLibDecoder/TDecCu.cpp	2026-12-10 10:44:57.147296350 +0330
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* The copyright in this software is being made available under the BSD
+  * License, included below. This software may be subject to other third party
+  * and contributor rights, including patent rights, and no such rights are
+@@ -398,6 +399,8 @@
+   m_ppcYuvResi[uiDepth]->clear();
+ 
+   m_ppcCU[uiDepth]->copySubCU( pCtu, uiAbsPartIdx );
++  static const Bool s_parseOnly = (getenv("HM_PARSE_ONLY") != NULL);
++  if (s_parseOnly) { CU_EXTRACT( m_ppcCU[uiDepth], 0 ); return; }
+ 
+   switch( m_ppcCU[uiDepth]->getPredictionMode(0) )
+   {
+diff -ruN -x build -x bin -x '*.csv' -x '*.o' codes/HM/source/Lib/TLibDecoder/TDecGop.cpp hm_parse/source/Lib/TLibDecoder/TDecGop.cpp
+--- codes/HM/source/Lib/TLibDecoder/TDecGop.cpp	2026-06-27 16:18:55.268183035 +0430
++++ hm_parse/source/Lib/TLibDecoder/TDecGop.cpp	2026-12-10 10:44:57.147296350 +0330
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* The copyright in this software is being made available under the BSD
+  * License, included below. This software may be subject to other third party
+  * and contributor rights, including patent rights, and no such rights are
+@@ -142,9 +143,10 @@
+   // deblocking filter
+   Bool bLFCrossTileBoundary = pcSlice->getPPS()->getLoopFilterAcrossTilesEnabledFlag();
+   m_pcLoopFilter->setCfg(bLFCrossTileBoundary);
+-  m_pcLoopFilter->loopFilterPic( pcPic );
++  const Bool parseOnly = (getenv("HM_PARSE_ONLY") != NULL);
++  if (!parseOnly) m_pcLoopFilter->loopFilterPic( pcPic );
+ 
+-  if( pcSlice->getSPS()->getUseSAO() )
++  if( !parseOnly && pcSlice->getSPS()->getUseSAO() )
+   {
+     m_pcSAO->reconstructBlkSAOParams(pcPic, pcPic->getPicSym()->getSAOBlkParam());
+     m_pcSAO->SAOProcess(pcPic);
