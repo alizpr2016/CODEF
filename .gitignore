@@ -1,15 +1,11 @@
 # credentials -- never commit
 .env
-*.env
-vlm2.env
 *.key
 
-# data, scores and results are not distributed with the code
+# data and results are not distributed with the code
 data/
 runs/
 ds/
-output/
-temp/
 *.json
 *.npy
 *.npz
@@ -19,7 +15,6 @@ temp/
 *.png
 *.jpg
 *.tif
-*.log
 
 # python
 __pycache__/

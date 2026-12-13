@@ -1,31 +1,36 @@
 #!/usr/bin/env python3
-"""CUHK Avenue through the paper's current pipeline (held-out benchmark).
+"""NWPU Campus (test split) through the paper's current pipeline (held-out benchmark).
   python3 av_run.py codec  # x265 (paper params) -> instrumented HM -> clip_grids3; test (21) then train (16)
   python3 av_run.py vlm    # frozen PROMPTS['ped2'], 2x LANCZOS, JPEG q85, P(YES), every test frame
 Frames are piped from ffmpeg in memory (no frame files on disk).  Resumable.  Stops above 80% disk."""
 import concurrent.futures as cf, base64, io, json, os, shutil, subprocess, sys, tempfile, time, types
 import numpy as np
 H, V = "/home/user", "/home/user/vad"
-SRC, OUT = f"{V}/data/avenue", f"{V}/av"
+SRC, OUT = f"{V}/nwpu/data/videos", f"{V}/nwpu"
 HM = f"{V}/codes/HM/bin/TAppDecoderStatic"
 GRIDS = f"{V}/codes/01_extract/clip_grids3.py"
 X265 = "keyint=32:min-keyint=32:qp=27:scenecut=0"
 SCALE, JPEGQ, CONC = 2.0, 85, 8
 def disk_ok():
     u = int(subprocess.run(["df", "--output=pcent", "/"], capture_output=True, text=True).stdout.split()[-1].rstrip("%"))
-    if u > 80: print("DISK GUARD: %d%% > 80%%, stopping" % u, flush=True)
-    return u <= 80
+    if u > 75: print("DISK GUARD: %d%% > 75%%, stopping" % u, flush=True)
+    return u <= 75
 def vids(split):
-    d = f"{SRC}/{'testing' if split == 'test' else 'training'}_videos"
+    d = f"{SRC}/{'Test' if split == 'test' else 'Train'}"
+    if split == "test":
+        S = open(f"{OUT}/sample.txt").read().split()
+        for s in S:
+            while not os.path.exists(f"{d}/{s}.avi"): time.sleep(60)
+        return [(s, f"{d}/{s}.avi") for s in S]
     return [(os.path.splitext(f)[0], f"{d}/{f}") for f in sorted(os.listdir(d)) if f.endswith(".avi")]
 def codec():
-    for split in ("test", "train"):
+    for split in ("test",):
         out = f"{OUT}/feat/{split}"; os.makedirs(out, exist_ok=True); n = 0
         for v, src in vids(split):
             dst = f"{out}/{v}.npz"
             if os.path.exists(dst) and os.path.getsize(dst) > 0: continue
             if not disk_ok(): return
-            d = tempfile.mkdtemp(prefix="avc_", dir=f"{OUT}/tmp")
+            d = tempfile.mkdtemp(prefix="nwc_", dir=f"{OUT}/tmp")
             try:
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-vsync", "passthrough",
                                 "-pix_fmt", "yuv420p", "-c:v", "libx265", "-x265-params", X265, f"{d}/clip.265"],
@@ -47,21 +52,21 @@ def frames(src):
                           "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
 def vlm():
-    key = None
-    for line in open("/home/user/vad/vlm2.env"):
-        if line.strip().startswith("GEMMA_API_KEY="):
-            key = line.strip().split("=", 1)[1].strip().strip('"')
-    if not key.startswith("ah-"):
-        key = "ah-" + key
-    env = {"VLM_URL": os.environ["GEMMA_URL"], "VLM_API_KEY": key,
-           "VLM_MODEL": "gemma-4-31B-it"}
+    e = {}
+    for line in open(f"{H}/bench/codes/.env"):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, val = line.split("=", 1); e[k.strip()] = val.strip().strip('"')
+    env = {"VLM_URL": e["PILOT_A_API_BASE_URL"].rstrip("/") + "/chat/completions",
+           "VLM_API_KEY": e["PILOT_A_API_KEY"], "VLM_MODEL": e["PILOT_A_API_MODEL"]}
+    assert env["VLM_MODEL"] == "qwen3vl-30b", "unexpected model"
     src = open(f"{V}/codes/02_vlm/run_cue_conditions.py").read()
     assert src.count("ENV = load_env()") == 1
     rcc = types.ModuleType("rcc"); rcc.__dict__["__ENV__"] = env
     exec(compile(src.replace("ENV = load_env()", "ENV = __ENV__"), "run_cue_conditions.py", "exec"), rcc.__dict__)
     print("scorer model", rcc.MODEL, flush=True)
     from PIL import Image
-    tmpl = rcc.PROMPTS["ped2"]; out = f"{OUT}/vlm_gemma"; os.makedirs(out, exist_ok=True)
+    tmpl = rcc.PROMPTS["ped2"]; out = f"{OUT}/vlm"; os.makedirs(out, exist_ok=True)
     t0, tot = time.time(), 0
     for v, src in vids("test"):
         dst = f"{out}/{v}.json"

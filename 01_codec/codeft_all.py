@@ -1,4 +1,4 @@
-"""Every experiment of the paper re-run with the final CoDEF gate
+"""Every experiment re-run with the switched CoDEF gate g = max{1-|2p-1|, rho_T (1-p)}, rho_T = 2k-1 if k>=0.62 else 0.
 g = max{1-|2p-1|, (2k-1) c_s (1-p)}.  usage: codefc_all.py ablate|qp|gop|perm|sens"""
 import glob, importlib.util, json, os, sys
 import numpy as np
@@ -12,14 +12,14 @@ def kappa(c, pb, t=0.9):
     hi, lo = pb > t, pb < 1 - t
     if min(hi.sum(), lo.sum()) < 20: return 0.5
     return auc(np.r_[np.ones(hi.sum()), np.zeros(lo.sum())], np.r_[c[hi], c[lo]])
-def codef(pb, parts, cov, mode="C", t=0.9):
+def codef(pb, parts, cov, mode="T", t=0.9):
     """parts: list of (weight, averaged ECDF channel). returns score, kappa, rho"""
     if not parts: return pb, np.nan, np.nan
     num = sum(w * v for w, v in parts); den = sum(w for w, _ in parts)
     k = kappa(num / den, pb, t); r = max(0.0, 2 * k - 1)
     gA = 1 - np.abs(2 * pb - 1)
     g = {"C": np.maximum(gA, r * cov * (1 - pb)), "U": gA, "R": np.maximum(gA, r * (1 - pb)),
-         "1": np.ones_like(pb)}[mode]
+         "1": np.ones_like(pb), "T": np.maximum(gA, (r if k >= 0.62 else 0.0) * (1 - pb))}[mode]
     return (0.75 * pb + g * num) / (0.75 + g * den), k, r
 def boot(lab, clip, s, b, n=2000):
     rng = np.random.default_rng(0); cl = np.unique(clip); ix = {k: np.where(clip == k)[0] for k in cl}
@@ -50,7 +50,7 @@ if task == "ablate":
                 ("motion s", [(0.62 * cov, b["s95"])]), ("coefficients r", [(0.5, b["r"])]),
                 ("s + r", [(0.62 * cov, b["s95"]), (0.5, b["r"])])]
         for name, parts in rows:
-            for mode in ("1", "U", "R", "C"):
+            for mode in ("1", "U", "R", "C", "T"):
                 s, k, r = codef(pb, parts, cov, mode)
                 ci = boot(lab, clip, s, pb, 1000)
                 print("   %-26s gate %s  AUC %.4f AP %.4f  vs VLM %+.4f [%+.4f, %+.4f]  kappa %.3f" %
@@ -112,10 +112,10 @@ elif task in ("qp", "gop"):
         for lbl, key in (("norm", "s95"), ("raw", "s95_raw")):
             if task == "qp" and lbl == "raw": continue
             out = []
-            for mode in ("1", "U", "C"):
+            for mode in ("1", "U", "C", "T"):
                 s, k, rr = codef(pb, [(0.62 * cov, b[key]), (0.5, b["r"])], cov, mode)
                 out.append("%s %+.4f" % (mode, auc(lab, s) - auc(lab, pb)))
-            s, k, rr = codef(pb, [(0.62 * cov, b[key]), (0.5, b["r"])], cov, "C"); ci = boot(lab, clip, s, pb, 1000)
+            s, k, rr = codef(pb, [(0.62 * cov, b[key]), (0.5, b["r"])], cov, "T"); ci = boot(lab, clip, s, pb, 1000)
             print("%-10s %-4s VLM %.4f CoDEF %.4f gain %+.4f [%+.4f,%+.4f] kappa %.3f c_s %.2f | %s | MB %s" %
                   (name, lbl, auc(lab, pb), auc(lab, s), auc(lab, s) - auc(lab, pb), ci[0], ci[1], k, cov,
                    " ".join(out), sizes.get(name[2:], "-")), flush=True)
