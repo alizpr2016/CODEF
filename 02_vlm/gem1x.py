@@ -29,6 +29,9 @@ def scorer():
 def score_images(rcc, ims):
     tmpl = rcc.PROMPTS["ped2"]
     def one(im):
+        if isinstance(im, str):
+            from PIL import Image
+            im = Image.open(im).convert("RGB")
         b = io.BytesIO(); im.save(b, "JPEG", quality=JPEGQ)
         p, _ = rcc.call(base64.b64encode(b.getvalue()).decode(), None, max_tokens=400, tmpl=tmpl)
         return 0.5 if p is None else p
@@ -66,7 +69,7 @@ def main(ds):
                 src = ubr.fetch(zz, name, tmp)
                 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src, "-vsync", "passthrough", f"{tmp}/%05d.png"], check=True, stdin=subprocess.DEVNULL)
                 os.remove(src); names = sorted(x for x in os.listdir(tmp) if x.endswith(".png")); assert len(names) == len(i), (name, len(names), len(i))
-                ims = [Image.open(f"{tmp}/{names[n]}").convert("RGB") for n in ns]
+                ims = [f"{tmp}/{names[n]}" for n in ns]  # opened lazily in score_images (memory)
             else:
                 name = avs[k]; src = f"{d0}/{name}"
                 w, h = map(int, subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0", src],

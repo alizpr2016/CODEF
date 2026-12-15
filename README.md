@@ -17,7 +17,8 @@ from the HEVC bitstream of every frame.
 | Per-dataset evidence files (`cdf/nl_<ds>.npz`) | `01_codec` | `mk_nl.py` → `s1x_eval.py` |
 | Frozen-VLM scoring (P(YES) from answer-token log-probabilities), 1× and 2× | `02_vlm` | `run_cue_conditions.py`, `s1x.py`, `fill1x.py` (Qwen3-VL), `gem1x.py` (Gemma-4) |
 | Latency measurement (median of 8 single requests, 1× and 2×) | `02_vlm` | `tm1x.py` (Qwen3-VL), `tm1g.py` (Gemma-4) |
-| Dataset loaders and runners | `03_datasets` | UBnormal `ub_*`, Avenue `av_*`, NWPU Campus `nwpu_*` |
+| Dataset loaders and runners | `03_datasets` | UBnormal `ub_*`, Avenue `av_*`, NWPU Campus `nwpu_*` (`nwpu_vlm1x.py`: 1× scoring) |
+| NWPU-42: long 1080p test videos coded in 512-frame GOP-aligned segments; evidence files for the 42 scenes with a training video (one training video per scene, cross-fitted on its two temporal halves) | `03_datasets` | `nw_seg.py`, `nw_build.py`, `mk_nw.py`, `run_nw.sh` |
 | Trigger, hold, gated fusion, tables and intervals | `04_paper` | see below |
 
 ## Paper tables
@@ -30,6 +31,12 @@ from the HEVC bitstream of every frame.
 | `04_paper/p19fast.py` | UBnormal and ShanghaiTech θ rows |
 | `04_paper/sens19.py` | weight sensitivity, motion-only / coefficient-only rows |
 | `04_paper/shwhy19.py` | ShanghaiTech event-boundary analysis |
+| `04_paper/adapt_eval.py`, `adapt_eval_reg.py`, `adapt_diag.py`, `nl_eval.py` | schedule, hold and evaluation helpers loaded by `paper31.py` |
+| `04_paper/rev1.py` | CoDEF against the held VLM on identical calls; κ variants (uncertainty only, online, whole stream, per resample) |
+| `04_paper/c1x.py` | the same calls at 1× and 2× input |
+| `04_paper/gnw.py`, `gap.py` | Gemma-4 on NWPU-42; AUC and AP intervals of the Gemma-4 rows |
+| `04_paper/rev3.py` | κ threshold sweep, continuous ρ, two-fold κ; event-level trigger vs evenly spaced calls |
+| `04_paper/gdiag.py`, `resdiag.py` | diagnostics: Gemma-4 on UBnormal; evidence saturation against frame size |
 
 Intervals are percentile intervals of a paired cluster bootstrap over whole clips
 (2,000 resamples, seed 0).
