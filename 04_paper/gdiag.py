@@ -10,7 +10,7 @@ def ld1(ds, lab, clip, f):
             if x is not None: g[i[n]] = x
     return g
 def gate_stats(q, parts):
-    k = kappa(q, parts); r = (2 * k - 1) if k >= 0.62 else 0.0
+    k = kappa(q, parts); r = max(0.0, 2 * k - 1)
     gA = 1 - np.abs(2 * q - 1); g = np.maximum(gA, r * (1 - q)); return k, r, g
 def sub_auc(lab, s, m):
     return auc(lab[m], s[m]) if 0 < lab[m].mean() < 1 else float("nan")

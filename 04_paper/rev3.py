@@ -32,7 +32,7 @@ for ds in sys.argv[1:]:
     print("   continuous rho=max(0,2k-1) %.4f  | rho=0 %.4f" % (auc(lab, fuse_r(hp, both, max(0, 2 * k - 1))), auc(lab, fuse_r(hp, both, 0.0))), flush=True)
     cl = np.unique(clip); A = np.isin(clip, cl[::2]); S = np.empty(len(lab)); ks = []
     for est, app in ((A, ~A), (~A, A)):
-        kk = kappa(hp[est], [(w, v[est]) for w, v in both]); ks.append(kk); rho = (2 * kk - 1) if kk >= 0.62 else 0.0
+        kk = kappa(hp[est], [(w, v[est]) for w, v in both]); ks.append(kk); rho = max(0.0, 2 * kk - 1)
         S[app] = fuse_r(hp[app], [(w, v[app]) for w, v in both], rho)
     print("   2-fold kappa (other half of clips) %.3f/%.3f  AUC %.4f  vs whole-stream %s" % (ks[0], ks[1], auc(lab, S), cmp(lab, clip, S, fuse_g(hp, both, "switched")[0])), flush=True)
     ev = events(lab, clip); print("   events %d" % len(ev), flush=True)

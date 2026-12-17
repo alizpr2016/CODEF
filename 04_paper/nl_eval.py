@@ -51,7 +51,7 @@ def gate_fuse(q, parts):
     num = sum(w * v for w, v in parts); den = sum(w for w, _ in parts); c = num / den
     hi, lo = q > .9, q < .1
     k = auc(np.r_[np.ones(hi.sum()), np.zeros(lo.sum())], np.r_[c[hi], c[lo]]) if min(hi.sum(), lo.sum()) >= 20 else 0.5
-    r = max(0.0, 2 * k - 1) if k >= 0.62 else 0.0
+    r = max(0.0, 2 * k - 1)
     g = np.maximum(1 - np.abs(2 * q - 1), r * (1 - q))
     return (0.75 * q + g * num) / (0.75 + g * den)
 

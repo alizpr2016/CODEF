@@ -25,7 +25,7 @@ def q1_of(z, ds, lab, clip):
 
 def fuse_g(q, parts, mode):
     num = sum(w * v for w, v in parts); den = sum(w for w, _ in parts)
-    k = kappa(q, parts); r = (2 * k - 1) if k >= 0.62 else 0.0
+    k = kappa(q, parts); r = max(0.0, 2 * k - 1)
     gA = 1 - np.abs(2 * q - 1)
     g = {"fixed": np.ones_like(q), "uncertainty": gA, "switched": np.maximum(gA, r * (1 - q)),
          "always-on rho": np.maximum(gA, max(0.0, 2 * k - 1) * (1 - q))}[mode]

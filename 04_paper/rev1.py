@@ -26,7 +26,7 @@ def fuse_rho(q, parts, rho):
     g = np.maximum(1 - np.abs(2 * q - 1), rho * (1 - q))
     return (0.75 * q + g * num) / (0.75 + g * den)
 
-def rho_of(k): return (2 * k - 1) if k >= 0.62 else 0.0
+def rho_of(k): return max(0.0, 2 * k - 1)
 def both_m(parts, m): return [(w, v[m]) for w, v in parts]
 
 if task in ("A", "B"):

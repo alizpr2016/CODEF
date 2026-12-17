@@ -11,7 +11,7 @@ for ds in ("ped2", "av", "sh", "ub", "nw"):
     both = [(0.62 * cov, z["s95"]), (0.5, z["r"]), (0.62 * cov, z["mb"]), (0.5, eb)]
     ev = sum(w * v for w, v in both) / sum(w for w, _ in both)
     call = sched_old(clip, it, (z["r"] + eb) / 2, TAU); hp = hold_calls(z["p"].astype(float), clip, call)
-    main, k = fuse_g(hp, both, "switched"); r = (2 * k - 1) if k >= 0.62 else 0.0
+    main, k = fuse_g(hp, both, "switched"); r = max(0.0, 2 * k - 1)
     g = np.maximum(1 - np.abs(2 * hp - 1), r * (1 - hp))
     mn = F["m"][lab == 0]; en = F["e"][lab == 0]; ma = F["m"][lab == 1]; ea_ = F["e"][lab == 1]
     print("== %-12s %4dx%-4d blocks %4d  anom %.1f%%  calls %.2f%%" % (NM[ds], W, H, nb, 100 * lab.mean(), 100 * call.mean()), flush=True)

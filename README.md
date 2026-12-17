@@ -10,7 +10,8 @@ from the HEVC bitstream of every frame.
 
 | Step | Folder | Scripts |
 |---|---|---|
-| HM decoder patch that exports coding-unit metadata (position, size, mode, MVs, luma coefficient levels) | `00_setup` | `hm_cu_dump_patch.c`, `apply_hm_patch.py` |
+| Environment template | `00_setup` | `env.example` |
+| Coding-unit metadata from the HM-16.25 decoder (`cu_decode_info.csv`: POC, position, size, mode, MVs and reference indices, CBF and sum of parsed luma coefficient levels per leaf CU), the input of `clip_grids3.py` | — | decoder instrumentation not included |
 | Encoding (`libx265`, medium, `keyint=min-keyint=32`, `qp=27`, `scenecut=0`), decoding and 8-px grids | `01_codec` | `clip_grids3.py` |
 | Frame-level evidence `s_t`, `r_t`, reference-distance normalisation, ECDF calibration, trailing mean | `01_codec` | `v4eval.py`, `v4final.py`, `codeft_all.py` |
 | Region-level evidence `m_t`, `e_t` (32×32 blocks ranked against each scene's normal training frames) | `01_codec` | `cd_feats.py` |
@@ -37,6 +38,13 @@ from the HEVC bitstream of every frame.
 | `04_paper/gnw.py`, `gap.py` | Gemma-4 on NWPU-42; AUC and AP intervals of the Gemma-4 rows |
 | `04_paper/rev3.py` | κ threshold sweep, continuous ρ, two-fold κ; event-level trigger vs evenly spaced calls |
 | `04_paper/gdiag.py`, `resdiag.py` | diagnostics: Gemma-4 on UBnormal; evidence saturation against frame size |
+| `05_controls/eta2.py` | η with paired clip-bootstrap intervals, both VLMs, five sets |
+| `05_controls/delay2.py` | triggered vs evenly spaced calls at equal budget: event recall, delay on jointly detected events (bootstrap), short events, 1% and 5% false alarms |
+| `05_controls/onlinek.py` | fully online agreement κ_t (frames before t only; 0.5 until both groups hold 20 frames) |
+| `05_controls/pixdiff.py`, `pixdiff2.py`, `pixtrig.py` | pixel-domain trigger control (mean absolute frame difference) at equal budget; `pixdiff2.py` streams ShanghaiTech from object storage (`S3_ENDPOINT`, `S3_BUCKET` from the environment) and UBnormal from its archive |
+| `05_controls/qpgop.py` | Ped2 quantiser (22–42) and GOP (intra period 8/32, low-delay P) sensitivity |
+| `05_controls/e2e.py`, `e2e_av.py` | measured end-to-end wall-clock, sequential requests, Ped2 and Avenue |
+| `05_controls/rev4.py`, `gnwn.py`, `sens19nw.py`, `tmnw.py`, `tmnwg.py` | codec-only AUC and κ diagnostics; Gemma-4 and weight sensitivity on NWPU-42; NWPU latency |
 
 Intervals are percentile intervals of a paired cluster bootstrap over whole clips
 (2,000 resamples, seed 0).

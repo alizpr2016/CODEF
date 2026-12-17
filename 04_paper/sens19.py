@@ -6,7 +6,7 @@ src = open("/home/user/vad/paper19.py").read(); exec(src[:src.index("PART = ")])
 def fuse_w(q, z, cov, eb, wq, wm, wr):
     parts = [(wm * cov, z["s95"]), (wr, z["r"]), (wm * cov, z["mb"]), (wr, eb)]
     num = sum(w * v for w, v in parts); den = sum(w for w, _ in parts)
-    k = kappa(q, parts); rho = (2 * k - 1) if k >= 0.62 else 0.0
+    k = kappa(q, parts); rho = max(0.0, 2 * k - 1)
     g = np.maximum(1 - np.abs(2 * q - 1), rho * (1 - q))
     return (wq * q + g * num) / (wq + g * den)
 

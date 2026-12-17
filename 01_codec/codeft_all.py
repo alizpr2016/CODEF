@@ -1,4 +1,4 @@
-"""Every experiment re-run with the switched CoDEF gate g = max{1-|2p-1|, rho_T (1-p)}, rho_T = 2k-1 if k>=0.62 else 0.
+"""Every experiment re-run with the switched CoDEF gate g = max{1-|2p-1|, rho_T (1-p)}, rho = max(0, 2k-1) (continuous, no threshold).
 g = max{1-|2p-1|, (2k-1) c_s (1-p)}.  usage: codefc_all.py ablate|qp|gop|perm|sens"""
 import glob, importlib.util, json, os, sys
 import numpy as np
@@ -19,7 +19,7 @@ def codef(pb, parts, cov, mode="T", t=0.9):
     k = kappa(num / den, pb, t); r = max(0.0, 2 * k - 1)
     gA = 1 - np.abs(2 * pb - 1)
     g = {"C": np.maximum(gA, r * cov * (1 - pb)), "U": gA, "R": np.maximum(gA, r * (1 - pb)),
-         "1": np.ones_like(pb), "T": np.maximum(gA, (r if k >= 0.62 else 0.0) * (1 - pb))}[mode]
+         "1": np.ones_like(pb), "T": np.maximum(gA, max(0.0, 2 * k - 1) * (1 - pb))}[mode]
     return (0.75 * pb + g * num) / (0.75 + g * den), k, r
 def boot(lab, clip, s, b, n=2000):
     rng = np.random.default_rng(0); cl = np.unique(clip); ix = {k: np.where(clip == k)[0] for k in cl}
